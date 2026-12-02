@@ -111,7 +111,8 @@ button { background: none; border: 0; padding: 0; cursor: pointer; touch-action:
 #info { color: var(--mute); padding: 0 8px; white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
 #info b { color: var(--ink); font-weight: 400; }
 #paperSel { border: 0; background: none; height: 30px; padding: 0 4px; cursor: pointer; flex: none; }
-#paperSel:hover { background: #f1f1ec; }
+#paperSel:hover, #scaleSel:hover { background: #f1f1ec; }
+#scaleSel { border: 0; background: none; height: 30px; padding: 0 4px; cursor: pointer; flex: none; font-variant-numeric: tabular-nums; }
 #zoomLbl { min-width: 58px; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
 
 #hint { position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%); text-align: center; color: var(--mute); pointer-events: none; z-index: 2; max-width: 30em; line-height: 1.6; }
@@ -244,6 +245,9 @@ body.ingal #toast { z-index: 47; }
     <option>A0</option><option>A1</option><option>A2</option><option selected>A3</option><option>A4</option><option>A5</option>
   </select>
   <button class="tbtn" id="orientBtn" title="Paberi suund">Rõhtne</button>
+  <select id="scaleSel" aria-label="Mõõtkava" title="Mõõtkava: ruudustik päris millimeetrites ja sirge pikkuse näit">
+    <option value="0">1:–</option><option value="1">1:1</option><option value="2">1:2</option><option value="5">1:5</option><option value="10">1:10</option><option value="20">1:20</option><option value="50">1:50</option><option value="100">1:100</option><option value="200">1:200</option>
+  </select>
   <div class="sep"></div>
   <button class="tbtn hide-narrow" id="zoomOut" aria-label="Vähenda">−</button>
   <button class="tbtn" id="zoomLbl" title="Mahuta paber ja joonis ekraanile (0)">100%</button>
@@ -313,16 +317,26 @@ let minW = 0;   // väikseim nähtav joon ekraanil (maailmaühikutes); eksportim
 const COLORS = [['#151515', 'Must']];   // ainult must; ülejäänud palett on kasutaja enda (punktiirkastist)
 const state = {
   tool: 'pencil', color: '#151515', width: { pencil: 0.3, ink: 0.3, brush: 3 }, dash: 'solid',
-  kalka: true, grid: true, snap: true, fingerDraw: false, penSeen: false, eraserR: 11, lastInput: '',
+  kalka: true, grid: true, snap: true, fingerDraw: false, selMode: 'box', scale: 0, penSeen: false, eraserR: 11, lastInput: '',
 };
 
 /* ---------- Dokument ---------- */
 const uid = () => Math.random().toString(36).slice(2, 10);
 const mkLayer = name => ({ id: uid(), name, visible: true, locked: false, opacity: 1, strokes: [] });
+function fmtLen(v) { return (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10).toString().replace('.', ','); }
+function shapeLabel(sh) {   // mõõtkavas pikkus päris millimeetrites
+  const k = scaleK() / MM, L = v => fmtLen(v * k);
+  if (sh.type === 'line') return L(Math.hypot(sh.b[0] - sh.a[0], sh.b[1] - sh.a[1]));
+  if (sh.type === 'rect') { const c = sh.corners; return L(Math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1])) + ' × ' + L(Math.hypot(c[2][0] - c[1][0], c[2][1] - c[1][1])); }
+  if (sh.type === 'circle') return 'R ' + L(sh.r);
+  if (sh.type === 'arc') return 'R ' + L(sh.r);
+  if (sh.type === 'ellipse') return L(2 * sh.rx) + ' × ' + L(2 * sh.ry);
+  return '';
+}
 function newDoc() {
   const a = mkLayer('Visand'), b = mkLayer('Mõõdud ja tekstid');
   return { app: 'Kalka', format: 1, id: uid(), name: 'Sõlm ' + (gIndex.length + 1), created: new Date().toISOString(), modified: null,
-           units: 'px @ 96 dpi (1 mm = 3.7795)', paper: { size: 'A3', portrait: false, x: 0, y: 0 }, layers: [a, b], active: a.id };
+           units: 'px @ 96 dpi (1 mm = 3.7795)', paper: { size: 'A3', portrait: false, x: 0, y: 0, scale: (typeof state !== 'undefined' && state.scale) || undefined }, layers: [a, b], active: a.id };
 }
 function sheetRect() {
   const p = doc.paper || (doc.paper = { size: 'A3', portrait: false, x: 0, y: 0 });
@@ -469,10 +483,11 @@ let raf = 0;
 function req() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); renderOverlay(); }); }
 function setWorld(c) { c.setTransform(dpr * vc(), dpr * vs(), -dpr * vs(), dpr * vc(), dpr * view.x, dpr * view.y); }
 
-function gridStep() {   // millimeetrites, 1–2–5 jada, joonte vahe ekraanil ≥ 12 px
-  const min = 12 / (view.s * MM); const e = Math.pow(10, Math.floor(Math.log10(min)));
-  for (const k of [1, 2, 5, 10]) if (k * e >= min) return Math.max(1, k * e);
-  return Math.max(1, 10 * e);
+const scaleK = () => (doc.paper && doc.paper.scale) || 1;   // päris mm paberi mm kohta
+function gridStep() {   // paberi millimeetrites; mõõtkavaga valitakse 1–2–5 samm päris millimeetrites (≥ 1 mm), joonte vahe ekraanil ≥ 12 px
+  const k = scaleK(), min = 12 / (view.s * MM) * k; const e = Math.pow(10, Math.floor(Math.log10(min)));
+  let st = 10 * e; for (const f of [1, 2, 5, 10]) if (f * e >= min) { st = f * e; break; }
+  return Math.max(1, st) / k;
 }
 function drawGrid(c) {   // peen joonvõrk millimeetrites, samm 1–2–5; iga 5. joon veidi tugevam
   const g = gridStep() * MM;
@@ -516,7 +531,7 @@ function drawSheet(c, faded) {   // paber: valge leht, õhuke serv ja tööala r
     const co = Math.cos(view.r), si = Math.sin(view.r);
     c.setTransform(dpr * co, dpr * si, -dpr * si, dpr * co, dpr * tl.x, dpr * tl.y);
     c.font = '500 10px RobotoMono, ui-monospace, monospace'; c.fillStyle = '#7d8a96'; c.textAlign = 'left'; c.textBaseline = 'bottom';
-    c.fillText(`${doc.paper.size} · ${doc.paper.portrait ? 'PÜSTINE' : 'RÕHTNE'} · ${r.wm} × ${r.hm} MM`, 0, -5);
+    c.fillText(`${doc.paper.size} · ${doc.paper.portrait ? 'PÜSTINE' : 'RÕHTNE'} · ${r.wm} × ${r.hm} MM${doc.paper.scale ? ' · 1:' + doc.paper.scale + ' · RUUT ' + fmtLen(gridStep() * scaleK()) : ''}`, 0, -5);
   }
 }
 /* ---------- Alus (imporditud pilt) ---------- */
@@ -619,6 +634,15 @@ function renderOverlay() {
     octx.fillStyle = '#fff'; octx.fillRect(it.x + it.w - 6 * px, it.y + it.h - 6 * px, 12 * px, 12 * px); octx.strokeRect(it.x + it.w - 6 * px, it.y + it.h - 6 * px, 12 * px, 12 * px);
   }
   drawSel(octx);
+  if (cur && cur.stroke && cur.snapped && doc.paper.scale) {   // mõõt pliiatsi juures
+    const txt = shapeLabel(cur.snapped);
+    if (txt) {
+      const P = cur.stroke.points, end = P[P.length - 1], q = toScreen(end[0], end[1]);
+      octx.setTransform(dpr, 0, 0, dpr, 0, 0); octx.font = '500 12px RobotoMono, ui-monospace, monospace'; octx.textBaseline = 'middle';
+      const tw = octx.measureText(txt).width, x = q.x + 16, y = q.y - 22;
+      octx.fillStyle = '#2f6fb0'; octx.fillRect(x - 5, y - 10, tw + 10, 20); octx.fillStyle = '#fff'; octx.fillText(txt, x, y);
+    }
+  }
   if (state.tool === 'eraser' && hover) {
     octx.setTransform(dpr, 0, 0, dpr, 0, 0); octx.strokeStyle = 'rgba(31,95,139,.8)'; octx.lineWidth = 1.25;
     octx.beginPath(); octx.arc(hover.x, hover.y, state.eraserR, 0, Math.PI * 2); octx.stroke();
@@ -745,6 +769,7 @@ cv.addEventListener('pointermove', e => {
   if (!cur || cur.pid !== e.pointerId) return;
   if (cur.refEdit) { refMove(e); req(); return; }
   if (cur.selX) { selMove(e); return; }
+  if (cur.selLasso) { cur.ex = e.clientX; cur.ey = e.clientY; const w = toWorld(e.clientX, e.clientY), L = cur.pts[cur.pts.length - 1]; if (Math.hypot(w.x - L[0], w.y - L[1]) * view.s > 3) cur.pts.push([w.x, w.y]); req(); return; }
   if (cur.selBox) { cur.ex = e.clientX; cur.ey = e.clientY; cur.b = toWorld(e.clientX, e.clientY); req(); return; }
   if (cur.pan) {
     view.x = cur.vx + (e.clientX - cur.sx); view.y = cur.vy + (e.clientY - cur.sy); markAll(); return;
@@ -1009,6 +1034,7 @@ function finishAction(cancelled) {
   clearTimeout(c.holdT);
   if (c.pan) return;
   if (c.selX) { if (cancelled && c.moved) selRestore(c); else selFinish(c); syncSel(); req(); return; }
+  if (c.selLasso) { c.ex = c.ex ?? c.sx; c.ey = c.ey ?? c.sy; lassoFinish(c); req(); return; }
   if (c.selBox) { c.ex = c.ex ?? c.sx; c.ey = c.ey ?? c.sy; selBoxFinish(c); req(); return; }
   if (c.refEdit) { const after = { ...c.L.image }; if (after.x !== c.start.x || after.y !== c.start.y || after.w !== c.start.w) push({ type: 'refXform', layerId: c.L.id, before: c.start, after }); req(); return; }
   if (c.eraser) {
@@ -1171,12 +1197,44 @@ function selPointerDown(e) {
   }
   if (h) { selStartX(e, 'move'); return; }   // kasti sees tühjal kohal: liiguta kogu valikut
   const w = toWorld(e.clientX, e.clientY);
+  if (state.selMode === 'lasso') { cur = { pid: e.pointerId, type: e.pointerType, selLasso: true, sx: e.clientX, sy: e.clientY, pts: [[w.x, w.y]] }; return; }
   cur = { pid: e.pointerId, type: e.pointerType, selBox: true, sx: e.clientX, sy: e.clientY, a: w, b: w };
+}
+function inPoly(x, y, P) {   // paarsusreegel
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; }
+  return c;
+}
+function lassoFinish(c) {   // valitakse tõmbed, mis on (peaaegu) täielikult lasso sees
+  const P = c.pts; if (P.length < 3 || Math.hypot(c.ex - c.sx, c.ey - c.sy) < 5 && P.length < 6) { selClear(); return; }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of P) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+  let n = 0;
+  for (const L of selectable()) for (const st of L.strokes) {
+    if (selHas(st)) continue;
+    const bb = bbox(st); if (bb.x1 < x0 || bb.x0 > x1 || bb.y1 < y0 || bb.y0 > y1) continue;
+    let k = 0; for (const p of st.points) if (inPoly(p[0], p[1], P)) k++;
+    if (k >= Math.max(1, .85 * st.points.length)) { sel.push({ st, L }); n++; }
+  }
+  syncSel(); if (!n && !sel.length) toast('Lasso sees polnud ühtki tõmmet');
 }
 function selBoxFinish(c) {
   if (Math.hypot(c.ex - c.sx, c.ey - c.sy) < 5) { selClear(); return; }
   const crossing = c.ex < c.sx, n = boxSelect(c.a, c.b, crossing);
   syncSel(); if (!n && !sel.length) toast(crossing ? 'Kast ei puudutanud ühtki tõmmet' : 'Kasti sees polnud ühtki tervet tõmmet (vasakule lohistades valib ka puudutatud)');
+}
+function selSetProp(p) {   // valitud tõmmete paksus / joonetüüp / värv (tagasi võetav)
+  selClean(); if (!sel.length) return;
+  const before = selSnapshot();
+  for (const s of sel) {
+    const n = { ...s.st };
+    if (p.widthMm != null) { n.widthMm = p.widthMm; n.width = r2(p.widthMm * MM * 1000) / 1000; }
+    if (p.dash) n.dash = p.dash;
+    if (p.color) { n.color = p.color; addRecent(p.color); }
+    const idx = s.L.strokes.indexOf(s.st); if (idx >= 0) s.L.strokes[idx] = n; s.st = n; markLayer(s.L);
+  }
+  selCommit(before, 'prop'); req();
+  const what = p.widthMm != null ? String(p.widthMm).replace('.', ',') + ' mm' : p.dash ? { solid: 'pidev', dashed: 'katkendlik', dotted: 'punktiir', dashdot: 'kriipspunktiir' }[p.dash] : 'uus värv';
+  toast(sel.length + (sel.length === 1 ? ' tõmme' : ' tõmmet') + ' → ' + what);
 }
 function selCopyInPlace() {
   const now = new Date().toISOString();
@@ -1220,6 +1278,7 @@ function syncSel() {
   if (sel.length) {
     const layers = new Set(sel.map(s => s.L));
     $('#selCount').textContent = sel.length + ' valitud' + (layers.size > 1 ? ' · ' + layers.size + ' kihil' : '');
+    $('#selCount').title = 'Paksus, joon ja värv vasakul ribal muudavad valitud tõmbeid';
     $('#selLayer').title = 'Vii valik aktiivsele kihile „' + activeLayer().name + '“';
   }
 }
@@ -1227,6 +1286,10 @@ function drawSel(c) {
   if (state.tool !== 'select') return;
   const px = 1 / view.s, ACC = '#2f6fb0';
   setWorld(c);
+  if (cur && cur.selLasso && cur.pts.length > 1) {   // lasso: katkendlik silmus
+    c.beginPath(); c.moveTo(cur.pts[0][0], cur.pts[0][1]); for (const p of cur.pts) c.lineTo(p[0], p[1]); c.closePath();
+    c.fillStyle = 'rgba(47,111,176,.06)'; c.fill(); c.strokeStyle = ACC; c.lineWidth = px; c.setLineDash([5 * px, 3 * px]); c.stroke(); c.setLineDash([]);
+  }
   if (cur && cur.selBox) {   // valikukast: aken (pidev) või lõikuv (katkendlik)
     const crossing = cur.ex < cur.sx, x = Math.min(cur.a.x, cur.b.x), y = Math.min(cur.a.y, cur.b.y), w = Math.abs(cur.b.x - cur.a.x), h = Math.abs(cur.b.y - cur.a.y);
     c.fillStyle = crossing ? 'rgba(47,140,90,.07)' : 'rgba(47,111,176,.07)'; c.fillRect(x, y, w, h);
@@ -1411,10 +1474,13 @@ function selectTool(t) {
   renderWidths();
   hover = null; syncButtons(); req(); savePrefs();
 }
-$$('.tool').forEach(b => b.onclick = () => selectTool(b.dataset.tool));
+$$('.tool').forEach(b => b.onclick = () => {
+  if (b.dataset.tool === 'select' && state.tool === 'select') { state.selMode = state.selMode === 'lasso' ? 'box' : 'lasso'; syncButtons(); savePrefs(); toast(state.selMode === 'lasso' ? 'Lasso: joonista ring ümber tõmmete' : 'Kast: paremale = sees, vasakule = puudutatud'); return; }
+  selectTool(b.dataset.tool);
+});
 $('#selCopy').onclick = selDuplicate; $('#selDel').onclick = selDelete; $('#selRot').onclick = selRotate90;
 $('#selLayer').onclick = selToLayer; $('#selNone').onclick = selClear;
-$$('.dash-btn').forEach(b => b.onclick = () => { state.dash = b.dataset.dash; syncButtons(); savePrefs(); });
+$$('.dash-btn').forEach(b => b.onclick = () => { state.dash = b.dataset.dash; if (state.tool === 'select' && sel.length) selSetProp({ dash: b.dataset.dash }); syncButtons(); savePrefs(); });
 let widthsFor = null;
 function renderWidths() {
   const t = TOOLS[state.tool] ? state.tool : (widthsFor || 'pencil');
@@ -1425,7 +1491,9 @@ function renderWidths() {
     const px = t === 'brush' ? 2 + mm * 2.2 : { 0.1: 1, 0.15: 1.5, 0.3: 2.5, 0.5: 3.5, 1: 6 }[mm];
     b.innerHTML = `<i style="height:${px}px"></i><b>${String(mm).replace('.', ',')}</b>`;
     b.title = mm + ' mm'; b.setAttribute('aria-label', mm + ' mm');
-    b.onclick = () => { const tt = TOOLS[state.tool] ? state.tool : widthsFor; state.width[tt] = mm; if (!TOOLS[state.tool]) selectTool(tt); syncButtons(); savePrefs(); };
+    b.onclick = () => { const tt = TOOLS[state.tool] ? state.tool : widthsFor; state.width[tt] = mm;
+      if (state.tool === 'select' && sel.length) { selSetProp({ widthMm: mm }); syncButtons(); savePrefs(); return; }
+      if (!TOOLS[state.tool]) selectTool(tt); syncButtons(); savePrefs(); };
     box.append(b);
   }
 }
@@ -1433,8 +1501,8 @@ function renderWidths() {
    Toonid ei vaheta kohta (uus läheb lõppu); hoia ~0,7 s, et toon eemaldada; üle 10 → vanim kaob. */
 const swWrap = $('#swatches');
 const custom = document.createElement('input'); custom.type = 'color'; custom.id = 'customColor'; custom.value = '#ffffff'; custom.title = 'Lisa oma toon'; custom.setAttribute('aria-label', 'Lisa oma toon');
-custom.addEventListener('input', e => setColor(e.target.value));
-custom.addEventListener('change', () => { addRecent(custom.value); custom.blur(); resetInput(); custom.value = '#ffffff'; });   // punktiirkast jääb alati valgeks
+custom.addEventListener('input', e => { if (state.tool === 'select' && sel.length) return; setColor(e.target.value); });
+custom.addEventListener('change', () => { if (state.tool === 'select' && sel.length) setColor(custom.value); addRecent(custom.value); custom.blur(); resetInput(); custom.value = '#ffffff'; });   // punktiirkast jääb alati valgeks
 const PAL_MAX = 10;
 const isBase = hex => COLORS.some(([c]) => c.toLowerCase() === String(hex).toLowerCase());
 function addRecent(hex, save = true) {
@@ -1470,11 +1538,18 @@ function recentFromDoc() {   // avatud joonise toonid lisatakse paleti lõppu (e
   for (const l of doc.layers) for (const st of l.strokes) addRecent(st.color, false);
   renderRecent(); savePrefs();
 }
-function setColor(hex) { state.color = hex; if (!TOOLS[state.tool]) selectTool('pencil'); syncButtons(); savePrefs(); }
+function setColor(hex) {
+  state.color = hex;
+  if (state.tool === 'select' && sel.length) { selSetProp({ color: hex }); syncButtons(); savePrefs(); return; }
+  if (!TOOLS[state.tool]) selectTool('pencil'); syncButtons(); savePrefs(); }
 
 function syncButtons() {
   $('#mPdfSize').textContent = doc.paper.size + ' leht';
   $$('.tool').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === state.tool));
+  { const sb = $('[data-tool=select]'), las = state.selMode === 'lasso';
+    if (sb.dataset.m !== String(las)) { sb.dataset.m = String(las); sb.querySelector('svg').innerHTML = las
+      ? '<path d="M12 4.5c4.7 0 8 2.2 8 5s-3.3 5-8 5c-1.2 0-2.3-.1-3.3-.4" stroke-dasharray="2 2"/><path d="M8.7 14.1C5.9 13.4 4 11.6 4 9.5c0-2.8 3.6-5 8-5" stroke-dasharray="2 2"/><path d="M8.5 14c-1 1.4-1.2 3.2-.2 5.5"/>'
+      : '<path d="M3.5 8V3.5H8M16 3.5h4.5V8M20.5 16v4.5H16M8 20.5H3.5V16" stroke-dasharray="2 2"/><path d="M9 8l8 4.2-3.6.9-1.5 3.6z"/>'; } }
   $$('.dash-btn').forEach(b => b.setAttribute('aria-pressed', b.dataset.dash === state.dash));
   $$('.sw').forEach(b => b.setAttribute('aria-pressed', b.dataset.color === state.color));
   renderWidths();
@@ -1484,11 +1559,11 @@ function syncButtons() {
   $('#snapBtn').setAttribute('aria-pressed', state.snap);
   $('#kalkaBtn').setAttribute('aria-pressed', state.kalka); $('#kalkaBtn').textContent = state.kalka ? 'Sees' : 'Väljas';
   $('#layersToggle').setAttribute('aria-pressed', !$('#layers').hidden);
-  $('#paperSel').value = doc.paper.size; $('#orientBtn').textContent = doc.paper.portrait ? 'Püstine' : 'Rõhtne';
+  $('#paperSel').value = doc.paper.size; $('#scaleSel').value = String(doc.paper.scale || 0); $('#orientBtn').textContent = doc.paper.portrait ? 'Püstine' : 'Rõhtne';
   const MODE = { pencil: ['Pliiats', 'joonista · hoia tõmbe lõpus paigal → sirge, kaar, ristkülik, ring'],
     ink: ['Tindipliiats', 'ühtlane joon · hoia tõmbe lõpus paigal → kuju'], brush: ['Pintsel', 'survega joon · hoia lõpus paigal → kuju'],
     eraser: ['Kustukumm', 'puuduta tõmmet, et see kustutada · aktiivsel kihil'], pan: ['Käsi', 'lohista lehte · ⌘ + ratas suumib'],
-    select: ['Vali', 'puuduta tõmmet · kast: paremale = sees, vasakule = puudutatud · lohista, nurk = suurus, ring = pööre'] };
+    select: state.selMode === 'lasso' ? ['Vali · lasso', 'puuduta tõmmet või joonista ring ümber · uus puudutus ikoonil = kast'] : ['Vali · kast', 'puuduta tõmmet · kast: paremale = sees, vasakule = puudutatud · uus puudutus ikoonil = lasso'] };
   $('#mode').textContent = MODE[state.tool][0]; $('#prompt').textContent = MODE[state.tool][1] + ' · kiht: ' + activeLayer().name;
   $('#undoBtn').disabled = !undoStack.length; $('#redoBtn').disabled = !redoStack.length;
   syncSel();
@@ -1527,6 +1602,10 @@ function closeMenu() { $('#menu').hidden = true; $('#fileBtn').setAttribute('ari
 $('#fileBtn').onclick = e => { e.stopPropagation(); const m = $('#menu'); m.hidden = !m.hidden; $('#fileBtn').setAttribute('aria-expanded', String(!m.hidden)); };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu, #fileBtn')) closeMenu(); });
 $('#paperSel').addEventListener('change', e => { setPaper(e.target.value, doc.paper.portrait); fit(); });
+$('#scaleSel').addEventListener('change', e => {
+  const v = +e.target.value; doc.paper.scale = v || undefined; state.scale = v; savePrefs(); markAll(); changed(); e.target.blur();
+  toast(v ? 'Mõõtkava 1:' + v + ' · ruudustik ja sirge pikkus päris millimeetrites' : 'Mõõtkava väljas');
+});
 $('#orientBtn').onclick = () => { setPaper(doc.paper.size, !doc.paper.portrait); };
 $('#mNew').onclick = async () => { closeMenu(); await gFlush(); gOpenDoc(newDoc()); toast('Uus joonis · eelmine on galeriis'); };
 $('#mGal').onclick = () => { closeMenu(); showGallery(); };
@@ -1782,7 +1861,7 @@ function persistLegacy() {
     .catch(() => { $('#stSave').textContent = ok ? 'salvestatud' : 'ei saanud salvestada: salvesta fail'; });
 }
 function savePrefs() {
-  try { localStorage.setItem(PKEY, JSON.stringify({ tool: state.tool, color: state.color, width: state.width, dash: state.dash, kalka: state.kalka, grid: state.grid, snap: state.snap, fingerDraw: state.fingerDraw, recent: state.recent || [] })); } catch (_) {}
+  try { localStorage.setItem(PKEY, JSON.stringify({ tool: state.tool, color: state.color, width: state.width, dash: state.dash, kalka: state.kalka, grid: state.grid, snap: state.snap, fingerDraw: state.fingerDraw, recent: state.recent || [], selMode: state.selMode, scale: state.scale || 0 })); } catch (_) {}
 }
 function ensurePaper() {
   if (doc.paper && FORMATS[doc.paper.size]) return;
@@ -1841,7 +1920,7 @@ async function gSave(withThumb, keepTime) {   // praegune joonis galeriisse (ain
   }
   const json = JSON.stringify(doc, (k, v) => k === 'src' ? undefined : v);
   try { localStorage.setItem(KEY, json); } catch (_) { try { localStorage.removeItem(KEY); } catch (__) {} }
-  const meta = { id: doc.id, name: doc.name || 'Sõlm', created: doc.created, modified: doc.modified, paper: doc.paper ? doc.paper.size + (doc.paper.portrait ? ' püst' : '') : '', count: strokeCount(doc) };
+  const meta = { id: doc.id, name: doc.name || 'Sõlm', created: doc.created, modified: doc.modified, paper: doc.paper ? doc.paper.size + (doc.paper.portrait ? ' püst' : '') + (doc.paper.scale ? ' · 1:' + doc.paper.scale : '') : '', count: strokeCount(doc) };
   const i = gIndex.findIndex(m => m.id === doc.id); if (i >= 0) gIndex[i] = meta; else gIndex.push(meta);
   try {
     await idb.set('doc:' + doc.id, json); await gWriteIndex();
@@ -1982,7 +2061,7 @@ async function gRestore(b) {   // varundusfail: uued lisatakse, olemasolevad ase
     if (m && (m.modified || '') >= (d.modified || '')) { skip++; continue; }
     for (const l of d.layers) if (isRef(l) && l.image && l.image.src) { await idb.set('img:' + l.image.id, l.image.src); }
     await idb.set('doc:' + d.id, JSON.stringify(d, (k, v) => k === 'src' ? undefined : v));
-    const meta = { id: d.id, name: d.name || 'Sõlm', created: d.created, modified: d.modified, paper: d.paper ? d.paper.size + (d.paper.portrait ? ' püst' : '') : '', count: strokeCount(d) };
+    const meta = { id: d.id, name: d.name || 'Sõlm', created: d.created, modified: d.modified, paper: d.paper ? d.paper.size + (d.paper.portrait ? ' püst' : '') + (d.paper.scale ? ' · 1:' + d.paper.scale : '') : '', count: strokeCount(d) };
     if (m) { Object.assign(m, meta); upd++; } else { gIndex.push(meta); add++; }
     if (!(await idb.get('thumb:' + d.id))) {   // eelvaade: laadime korraks taustal
       const keep = doc, keepO = opened; doc = d; ensurePaper(); await hydrateImages(); await new Promise(r => setTimeout(r, 60));
@@ -2049,7 +2128,7 @@ window.addEventListener('resize', resize);
 resize();
 try {
   const p = JSON.parse(localStorage.getItem(PKEY) || 'null');
-  if (p) { Object.assign(state, { tool: p.tool || state.tool, color: p.color || state.color, dash: p.dash || state.dash, kalka: p.kalka ?? true, grid: p.grid ?? true, snap: p.snap ?? true, fingerDraw: !!p.fingerDraw, recent: Array.isArray(p.recent) ? p.recent.slice(-10) : [] }); if (p.width) for (const t in PRESETS) if (PRESETS[t].includes(p.width[t])) state.width[t] = p.width[t]; }
+  if (p) { Object.assign(state, { tool: p.tool || state.tool, color: p.color || state.color, dash: p.dash || state.dash, kalka: p.kalka ?? true, grid: p.grid ?? true, snap: p.snap ?? true, fingerDraw: !!p.fingerDraw, selMode: p.selMode === 'lasso' ? 'lasso' : 'box', scale: +p.scale || 0, recent: Array.isArray(p.recent) ? p.recent.slice(-10) : [] }); if (p.width) for (const t in PRESETS) if (PRESETS[t].includes(p.width[t])) state.width[t] = p.width[t]; }
 } catch (_) {}
 let restored = null;
 try { restored = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (_) { restored = null; }
