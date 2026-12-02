@@ -1,5 +1,5 @@
 // Kalka – võrguta töö. Avamisel proovitakse võrgust uusimat (max 3 s), muidu võetakse salvestatud koopia.
-const CACHE = 'kalka-20261202163101';
+const CACHE = 'kalka-20261202163537';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-32.png', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
