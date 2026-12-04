@@ -211,7 +211,7 @@ body.ingal #toast { z-index: 47; }
   <button id="mOpen">Ava joonis <span>.json</span></button>
   <button id="mSave">Salvesta joonis <span>⌘S</span></button>
   <hr>
-  <button id="mImg">Impordi alus <span>jpg png svg</span></button>
+  <button id="mImg">Impordi alus <span>pilt · svg</span></button>
   <hr>
   <button id="mPng">Ekspordi PNG <span>3×</span></button>
   <button id="mSvg">Ekspordi SVG <span>vektor</span></button>
@@ -305,7 +305,7 @@ body.ingal #toast { z-index: 47; }
   </div>
 </div>
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
-<input type="file" id="imgIn" accept="image/jpeg,image/png,image/svg+xml,.jpg,.jpeg,.png,.svg" hidden>
+<input type="file" id="imgIn" accept="image/*,.jpg,.jpeg,.png,.svg,.webp,.heic,.heif,.gif,.avif,.bmp,.tif,.tiff" hidden>
 
 <script>
 (() => {
@@ -568,8 +568,9 @@ function loadImg(src) { return new Promise((res, rej) => { const im = new Image(
 async function importImage(file) {
   if (!file) return;
   const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '');
-  const isBmp = /^image\/(jpeg|png)$/.test(file.type) || /\.(jpe?g|png)$/i.test(file.name || '');
-  if (!isSvg && !isBmp) { toast('Toetatud on JPG, PNG ja SVG'); return; }
+  // kõik pildivormingud, mida brauser oskab lugeda (JPG, PNG, WebP, HEIC, GIF, AVIF …) → JPEG; SVG jääb vektoriks
+  const isBmp = /^image\//.test(file.type) || /\.(jpe?g|png|webp|heic|heif|gif|avif|bmp|tiff?)$/i.test(file.name || '');
+  if (!isSvg && !isBmp) { toast('See ei ole pildifail'); return; }
   try {
     let src, iw, ih;
     if (isSvg) {
@@ -578,7 +579,8 @@ async function importImage(file) {
       const im = await loadImg(src); iw = im.naturalWidth; ih = im.naturalHeight;
       if (!iw || !ih) { const vb = txt.match(/viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i); iw = vb ? +vb[1] : 800; ih = vb ? +vb[2] : 600; }
     } else {
-      const url = URL.createObjectURL(file), im = await loadImg(url);
+      const url = URL.createObjectURL(file);
+      let im; try { im = await loadImg(url); } catch (_) { URL.revokeObjectURL(url); throw new Error('see brauser ei oska seda pildivormingut lugeda – salvesta pilt JPG või PNG-na'); }
       const k = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight));   // suured pildid vähendatakse
       const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
@@ -1642,8 +1644,8 @@ $('#mImg').onclick = () => { closeMenu(); $('#imgIn').click(); };
 $('#imgIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; importImage(f); });
 document.addEventListener('paste', e => {   // ekraanipilt otse lõikelaualt (⌘V)
   if (e.target.matches && e.target.matches('input')) return;
-  const it = [...(e.clipboardData?.items || [])].find(i => /^image\/(png|jpeg|svg\+xml)$/.test(i.type));
-  if (it) { e.preventDefault(); const f = it.getAsFile(); importImage(new File([f], 'ekraanipilt.' + (it.type.includes('png') ? 'png' : it.type.includes('svg') ? 'svg' : 'jpg'), { type: it.type })); }
+  const it = [...(e.clipboardData?.items || [])].find(i => /^image\//.test(i.type));
+  if (it) { e.preventDefault(); const f = it.getAsFile(); importImage(new File([f], 'ekraanipilt.' + ((it.type.split('/')[1] || 'png').replace('svg+xml', 'svg').replace('jpeg', 'jpg')), { type: it.type })); }
 });
 cv.addEventListener('dragover', e => { e.preventDefault(); });
 cv.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer?.files?.[0]; if (f) importImage(f); });
